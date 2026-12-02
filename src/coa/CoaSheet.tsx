@@ -1,0 +1,120 @@
+import { useMemo, type CSSProperties, type ReactNode } from 'react';
+import { cellValue, conclusionOf, verdicts, type CoaDoc } from './model';
+import { IMAGE_URL, LAYOUTS, SIGNATURE_FILES, type Cell, type Layout } from './templates';
+import { fmtDmy } from '../lib/dates';
+import { verdictText } from '../lib/judge';
+import './coa.css';
+
+const BORDER: Record<string, string> = { thin: '1px solid #000', medium: '2px solid #000', thick: '3px solid #000', hair: '1px dotted #000', dotted: '1px dotted #000', dashed: '1px dashed #000', double: '3px double #000', mediumDashed: '2px dashed #000' };
+const pt = (n: number) => `${Math.round(((n * 96) / 72) * 10) / 10}px`;
+
+type Slot = { cell: Cell } | { empty: true };
+const gridCache = new WeakMap<Layout, Slot[][]>();
+function gridOf(L: Layout): Slot[][] {
+  const hit = gridCache.get(L); if (hit) return hit;
+  const nr = L.rows.length, nc = L.cols.length;
+  const occ = Array.from({ length: nr }, () => Array<boolean>(nc).fill(false));
+  const starts = new Map<string, Cell>(); L.cells.forEach((c) => starts.set(`${c.r},${c.c}`, c));
+  const out: Slot[][] = [];
+  for (let r = 0; r < nr; r++) {
+    const row: Slot[] = [];
+    for (let c = 0; c < nc; c++) {
+      if (occ[r][c]) continue;
+      const cell = starts.get(`${r},${c}`);
+      if (cell) { for (let i = 0; i < cell.rs; i++) for (let j = 0; j < cell.cs; j++) if (r + i < nr && c + j < nc) occ[r + i][c + j] = true; row.push({ cell }); }
+      else { occ[r][c] = true; row.push({ empty: true }); }
+    }
+    out.push(row);
+  }
+  gridCache.set(L, out); return out;
+}
+
+function cellCss(c: Cell): CSSProperties {
+  const s = c.st;
+  return {
+    fontFamily: `"${s.font}", "Times New Roman", serif`, fontSize: pt(s.size), fontWeight: s.bold ? 700 : 400, fontStyle: s.italic ? 'italic' : 'normal', textDecoration: s.underline ? 'underline' : 'none',
+    color: s.color ?? '#000', textAlign: (s.h === 'center' || s.h === 'right' || s.h === 'justify' ? s.h : 'left') as CSSProperties['textAlign'],
+    verticalAlign: s.v === 'center' ? 'middle' : s.v === 'top' ? 'top' : 'bottom', background: s.fill ?? undefined,
+    borderLeft: s.bl ? BORDER[s.bl] ?? BORDER.thin : undefined, borderTop: s.bt ? BORDER[s.bt] ?? BORDER.thin : undefined,
+    borderRight: s.br ? BORDER[s.br] ?? BORDER.thin : undefined, borderBottom: s.bb ? BORDER[s.bb] ?? BORDER.thin : undefined,
+    whiteSpace: s.wrap ? 'pre-wrap' : 'pre',
+  };
+}
+
+/** Click-to-edit text. The value is committed on blur, so typing is never interrupted by re-renders. */
+function Ed({ value, onCommit, edit, multiline }: { value: string; onCommit: (v: string) => void; edit: boolean; multiline?: boolean }) {
+  if (!edit) return <span>{value}</span>;
+  return (
+    <span className="ed" contentEditable suppressContentEditableWarning spellCheck={false}
+      onKeyDown={(e) => { if (e.key === 'Enter' && !multiline) { e.preventDefault(); (e.target as HTMLElement).blur(); } }}
+      onBlur={(e) => { const v = e.currentTarget.innerText.replace(/\n+$/, ''); if (v !== value) onCommit(v); }}>{value}</span>
+  );
+}
+
+function DateField({ iso, fmt, onCommit, edit }: { iso: string; fmt: 'iso' | 'dmy'; onCommit: (v: string) => void; edit: boolean }) {
+  const shown = fmt === 'iso' ? iso : fmtDmy(iso);
+  if (!edit) return <span>{shown}</span>;
+  return (<><input className="date-in screen-only" type="date" value={/^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso : ''} onChange={(e) => onCommit(e.target.value)} /><span className="print-only">{shown}</span></>);
+}
+
+export interface CoaSheetProps {
+  doc: CoaDoc; edit?: boolean; onChange?: (next: CoaDoc) => void;
+  /** Scale on screen (1 = natural size). Printing always fits the page. */
+  screenScale?: number;
+}
+
+export default function CoaSheet({ doc, edit = false, onChange, screenScale = 1 }: CoaSheetProps) {
+  const L = LAYOUTS[doc.template];
+  const grid = useMemo(() => gridOf(L), [L]);
+  const verdictMap = useMemo(() => verdicts(doc, L), [doc, L]);
+  const conclusion = useMemo(() => conclusionOf(doc, L), [doc, L]);
+  if (!L) return <div className="coa-missing">Unknown template {doc.template}</div>;
+
+  const setVal = (addr: string, v: string) => onChange?.({ ...doc, values: { ...doc.values, [addr]: v } });
+  const cycle = (addr: string) => {
+    const cur = doc.judge[addr]; const j = { ...doc.judge };
+    if (!cur) j[addr] = verdictMap[addr] === 'OK' ? 'NG' : 'OK'; else if (cur === 'OK' && verdictMap[addr] !== 'OK') j[addr] = 'NG'; else delete j[addr];
+    onChange?.({ ...doc, judge: j });
+  };
+
+  const content = (c: Cell): ReactNode => {
+    const b = c.bind;
+    if (!b) {
+      if (c.text?.trim().startsWith('Conclusion')) { const head = c.text.split('：')[0]; return `${head}：${conclusion === 'OK' ? '■OK    □NG' : conclusion === 'NG' ? '□OK    ■NG' : '□OK    □NG'}`; }
+      return c.text;
+    }
+    switch (b.t) {
+      case 'judge': return edit
+        ? <span className={`judge-btn ${doc.judge[c.addr] ? 'manual' : ''}`} role="button" tabIndex={0} title="Click to override the automatic judgement" onClick={() => cycle(c.addr)} onKeyDown={(e) => e.key === 'Enter' && cycle(c.addr)}>{verdictText(verdictMap[c.addr])}</span>
+        : verdictText(verdictMap[c.addr]);
+      case 'expiry': { const v = cellValue(doc, L, c.addr); return c.fmt === 'iso' ? v : fmtDmy(v); }
+      case 'sameas': return fmtDmy(cellValue(doc, L, c.addr));
+      case 'date': case 'proddate': return <DateField iso={doc.values[c.addr] ?? ''} fmt={c.fmt} edit={edit} onCommit={(v) => setVal(c.addr, v)} />;
+      case 'header': if (b.f === 'produced_date' || b.f === 'expiry_date') return <DateField iso={doc.values[c.addr] ?? ''} fmt="iso" edit={edit} onCommit={(v) => setVal(c.addr, v)} />;
+      // falls through
+      default: return <Ed value={doc.values[c.addr] ?? ''} edit={edit} multiline={b.t === 'remark'} onCommit={(v) => setVal(c.addr, v)} />;
+    }
+  };
+
+  const css = { '--w': `${L.widthPx}px`, '--h': `${L.heightPx}px`, '--screen-k': screenScale, '--print-k': Math.min(1, 752 / L.widthPx, 1075 / L.heightPx) } as CSSProperties;
+  return (
+    <div className="coa-fit" style={css}>
+      <div className={`coa-sheet ${edit ? 'is-edit' : ''}`} data-template={doc.template}>
+        <table style={{ width: L.widthPx }}>
+          <colgroup>{L.cols.map((w, i) => <col key={i} style={{ width: w }} />)}</colgroup>
+          <tbody>
+            {grid.map((row, r) => (
+              <tr key={r} style={{ height: L.rows[r] }}>
+                {row.map((slot, i) => 'empty' in slot ? <td key={i} /> : (
+                  <td key={i} rowSpan={slot.cell.rs} colSpan={slot.cell.cs} style={cellCss(slot.cell)}>{content(slot.cell)}</td>))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {L.images.filter((im) => doc.showSignatures || !SIGNATURE_FILES.has(im.file)).map((im, i) => (
+          <img key={i} className="coa-img" alt="" src={IMAGE_URL[im.file]} style={{ left: im.x, top: im.y, width: im.w, height: im.h }} />
+        ))}
+      </div>
+    </div>
+  );
+}
