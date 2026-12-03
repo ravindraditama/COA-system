@@ -1,0 +1,24 @@
+/* COA sheet — a faithful copy of the Excel layout. Plain CSS so it renders identically on screen and in the PDF. */
+.coa-fit { --ks: var(--screen-k, 1); width: calc(var(--w) * var(--ks) + 4px); height: calc(var(--h) * var(--ks) + 4px); position: relative; overflow: hidden; background: #fff; }
+.coa-sheet { position: absolute; left: 2px; top: 2px; width: var(--w); height: var(--h); transform: scale(var(--ks)); transform-origin: 0 0; background: #fff; color: #000; }
+.coa-sheet table { border-collapse: collapse; table-layout: fixed; }
+.coa-sheet td { padding: 1px 3px; overflow: visible; line-height: 1.2; }
+.coa-img { position: absolute; object-fit: contain; pointer-events: none; }
+.coa-missing { padding: 24px; color: #b91c1c; }
+
+.coa-sheet .ed { display: inline-block; min-width: 12px; outline: none; }
+.coa-sheet.is-edit .ed { background: #fffbe6; border-radius: 2px; box-shadow: 0 0 0 1px #e5d98a inset; cursor: text; min-width: 24px; }
+.coa-sheet.is-edit .ed:focus { background: #fff6bf; box-shadow: 0 0 0 2px #2563eb; }
+.coa-sheet .judge-sel { font: inherit; font-size: 0.95em; border: 1px solid #cbd5e1; border-radius: 4px; background: #fffbe6; padding: 1px 2px; max-width: 100%; cursor: pointer; }
+.coa-sheet .judge-sel.manual { background: #fde68a; border-color: #d97706; }
+.coa-sheet .date-in { font: inherit; border: 1px solid #cbd5e1; border-radius: 3px; background: #fffbe6; padding: 0 2px; max-width: 100%; }
+.print-only { display: none; }
+
+@media print {
+  @page { size: A4 portrait; margin: 5mm; }
+  .coa-fit { --ks: var(--print-k, 1); margin: 0 auto; }
+  .coa-sheet .ed, .coa-sheet.is-edit .ed { background: none !important; box-shadow: none !important; }
+  .screen-only { display: none !important; }
+  .print-only { display: inline !important; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
