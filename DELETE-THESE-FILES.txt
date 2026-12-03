@@ -1,0 +1,6 @@
+Delete these 2 old files from the repo (replaced by the rotated versions ...r.png):
+  src/assets/img/ae54b45f5c.png
+  src/assets/img/ea66b4902a.png
+
+PowerShell:
+  git rm src/assets/img/ae54b45f5c.png src/assets/img/ea66b4902a.png
