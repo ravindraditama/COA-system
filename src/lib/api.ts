@@ -18,3 +18,8 @@ export const api = {
   put: <T>(p: string, b?: unknown) => request<T>('PUT', p, b ?? {}),
   del: <T>(p: string) => request<T>('DELETE', p),
 };
+
+/** Fire-and-forget PUT that still completes while the page is being closed (used to keep the last typed CAP values). Body must stay small (< 64 KB). */
+export function sendKeepalive(path: string, body: unknown): void {
+  try { void fetch(`${BASE}/api${path}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive: true }).catch(() => undefined); } catch { /* nothing more can be done while closing */ }
+}

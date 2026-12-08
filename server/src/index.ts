@@ -7,6 +7,7 @@ import helmet from 'helmet';
 import { config } from './config.js';
 import { HttpError, pool } from './db.js';
 import { migrate, seedMasterData } from './migrate.js';
+import { capRouter } from './routes/cap.js';
 import { coasRouter } from './routes/coas.js';
 import { importsRouter } from './routes/imports.js';
 import { masterRouter } from './routes/master.js';
@@ -23,6 +24,7 @@ app.get('/api/health', async (_req, res) => { await pool.query('SELECT 1'); res.
 app.use('/api/orders', ordersRouter);
 app.use('/api/specs', specsRouter);
 app.use('/api/import', importsRouter);
+app.use('/api/cap', capRouter);
 app.use('/api/coas', coasRouter);
 app.use('/api/master', masterRouter);
 app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Not found.')));

@@ -4,6 +4,7 @@ export type Verdict = 'OK' | 'NG' | null;
 const EPS = 1e-9;
 const NUM = '(-?\\d+(?:[.,]\\d+)?)';
 const n = (s: string) => parseFloat(s.replace(',', '.'));
+const squash = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
 
 export function judge(specRaw: string | undefined, actualRaw: string | undefined): Verdict {
   const actual = (actualRaw ?? '').trim();
@@ -12,6 +13,7 @@ export function judge(specRaw: string | undefined, actualRaw: string | undefined
   if (/^ok$/i.test(actual)) return 'OK';
   if (/^ng$/i.test(actual)) return 'NG';
   if (!spec || /^(n\/a|-)$/i.test(spec)) return 'OK';
+  if (squash(actual) === squash(spec)) return 'OK';          // the result repeats the specification text, e.g. "No visual deviation,the same with ref. sample"
 
   const grade = actual.match(/grade\s*(\d)/i);
   const lt = actual.startsWith('<'); const gt = actual.startsWith('>');

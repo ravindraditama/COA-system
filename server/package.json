@@ -9,7 +9,7 @@
     "start": "node dist/index.js",
     "db:migrate": "tsx src/migrate.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "tsx --test src/coaLogic.test.ts"
+    "test": "tsx --test src/coaLogic.test.ts src/capLogic.test.ts"
   },
   "dependencies": { "cors": "^2.8.5", "dotenv": "^16.4.5", "express": "^5.1.0", "helmet": "^8.0.0", "mysql2": "^3.11.3" },
   "devDependencies": { "@types/cors": "^2.8.17", "@types/express": "^5.0.0", "@types/node": "^22.7.5", "tsx": "^4.19.1", "typescript": "^5.6.3" }
