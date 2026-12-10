@@ -36,10 +36,24 @@ Production: `npm run start:prod` (builds everything; Express serves the site and
    - After re-importing the master data the same product code immediately returns the new specification — nothing is stored on the COA except what you save.
 3. **OK / NG** is judged automatically from specification vs. actual (±, ≥, ≤, ranges, `35+0/-0.5`, grades). Choose OK or NG from the drop-down to override. The conclusion is computed (or chosen manually).
 4. **Download PDF** — builds the PDF in the browser and downloads it immediately (no print dialog); each COA fits one A4 page. The file is named `Production No._Customer_Customer Order No._Format`, e.g. `1058928_BINH DUONG NUTIFOOD NUTRITION FOOD JOINT STOCK COMPANY_1000016781_LRBA200SL.pdf`. LS strip / inner sealing strip / pulltab sheets have no customer fields, so their name uses the production no. (or the template code if that is empty). Everything on the sheet is editable before downloading.
-5. **LS Strip / Inner sealing strip / Pulltab**: choose the template; specs come from *Strip spec*; expiry = production date + 18 months − 1 day (strip) or +12 months − 1 day.
+5. **LS Strip / Inner sealing strip / Pulltab**: choose the template; specs come from *Strip spec*; expiry = production date + 1 year − 1 day (LS Strip: 15 Dec 2026 → 14 Dec 2027, can be changed by hand; a hand-typed date is dropped when the production date changes) — inner sealing strip / pulltab: +12 months − 1 day, calculated.
 
-Templates included: QCS-103, 104, 105, 106 (aseptic), QCS-096, 102 (LS strip), QCS-122 (inner sealing strip), QCS-121 (pulltab).
+Templates included: QCS-103, 104, 105, 106 (aseptic), **CAP (QCS-092, listed right after QCS-106)**, QCS-096, 102 (LS strip), QCS-122 (inner sealing strip), QCS-121 (pulltab).
 Layouts (merged cells, borders, fonts, logo/signature positions) were extracted from the Excel into `src/coa/layouts.json`.
+
+## CAP certificate (template *CAP*, document no. LAMI-FRM-QCS-092)
+Layout copied from `COA_CAP_2868421.xlsx` (sheet `英文`): Cleancap23 with appearance + total weight, lid weight, length, width, height and diameter.
+It is **not connected** to the MES order, master-data or testing-report imports — everything is typed on the sheet. The defaults are the ones in the Excel
+(specifications, `12 Months`, tester *Rara*, approver *Dheo*, today's date) and every field can be edited.
+- **Choose the template**: *Create COA* → *COA template* → **CAP**. The panel on the left asks for the **Production No.**
+- **Saved by Production No.** — type or pick a Production No. and press *Open / start* (or type it in the *Production No.* cell of the sheet). From then on everything typed on the sheet
+  (customer, results, OK / NG choices, dates, tester …) is **saved automatically** (0.6 s after the last change, and when the page is closed). Open the same number later and the sheet comes back as it was.
+  - A new number starts a clean sheet; results of another record are never copied. If you typed results *before* choosing a number they are kept and saved with it.
+  - The type-ahead list under the box shows the saved numbers (newest first). *Delete saved results* removes the record.
+  - OK / NG is calculated from *Specification* vs *Test result* (`2.60±0.30`), like the other templates; the Appearance row is OK when the result repeats the specification text. Use the drop-down to override.
+- **Download PDF** names the file `Production No._Customer_Customer Order No._Product`, e.g. `2868421_PT Indofood_PO-123_Cleancap23.pdf`.
+- Storage: table `cap_results` (created automatically when the server starts with `AUTO_MIGRATE=true`, otherwise run `npm run db:migrate`), API `GET/PUT/DELETE /api/cap`.
+  *Save COA* (Saved COAs page) still works for CAP as a separate snapshot.
 
 ## Standard values and testing-report mapping (aseptic COA)
 Every value below is only a *starting value* — it stays editable on the sheet. Testing-report values are found by **order number**
@@ -98,3 +112,12 @@ The `coa-system-v3` zip contained only 8 files, all identical to the same files 
 - **Download PDF button** — replaces *Print / Save as PDF*. Uses two new dependencies, `html-to-image` and `pdf-lib` (run `npm install` again).
 - **Testing-report rules** — Al-foil and Inside layer = DAVIS col 69 ÷ 100 (was × 2/3); Inner PE weight = DAVIS col 58; GM = (GM1 + GM2) / 2 from RCS. Applies to all aseptic templates. DAVIS / RCS sheet names are now matched ignoring case and spaces. **Re-import the testing report** to refresh stored values.
 - **Testing-report import rewritten for the real workbook** — finds columns by `ColumnNN` label / header name, expands shorthand order cells (`1053967/70`), reads same-batch orders, decimal-comma unit weight, `AVG-CD`, and shows how many orders were found per value. Old version found no layer weights and only 1 unit weight in this file. The browser no longer expands RCS's 1,048,576 declared rows. New *Replace* option on the import.
+
+## Changes in v3.8
+- **New template CAP (QCS-092)** below QCS-106, fully manual, with results saved automatically per Production No. (see *CAP certificate* above). New table `cap_results`, new route `/api/cap`.
+- OK / NG: a text result that is identical to the specification text counts as OK (needed for the CAP *Appearance* row; no existing verdict changes).
+- `exportPdf.tsx`: small typing fix (`Blob`) so newer TypeScript versions do not stop `npm run build`.
+
+## Changes in v3.9
+- **LS Strip (QCS-096, QCS-102) expiry date**: now production date + 1 year − 1 day (15 Dec 2026 → 14 Dec 2027); it was +18 months. It fills in automatically and can be changed by hand in the date field; changing the production date makes it follow the new date again (clear the field to go back to automatic). Inner sealing strip (QCS-122) and Pulltab (QCS-121) are unchanged.
+

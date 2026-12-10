@@ -103,7 +103,12 @@ export default function CoaSheet({ doc, edit = false, onChange, screenScale = 1 
   if (!L) return <div className="coa-missing">Unknown template {doc.template}</div>;
 
   const isClipped = (c: Cell) => { const n = startsAt.get(`${c.r},${c.c + c.cs}`); return !!n && !!(n.text?.trim() || n.bind || n.default); };
-  const setVal = (addr: string, v: string) => onChange?.({ ...doc, values: { ...doc.values, [addr]: v } });
+  const setVal = (addr: string, v: string) => {
+    const values = { ...doc.values, [addr]: v };
+    // an expiry date typed by hand is dropped when the date it is calculated from changes, so it follows the new date again
+    for (const e of L.cells) if (e.bind?.t === 'expiry' && e.bind.editable && e.bind.from === addr) delete values[e.addr];
+    onChange?.({ ...doc, values });
+  };
   const setJudge = (addr: string, v: string) => { const j = { ...doc.judge }; if (v === 'auto') delete j[addr]; else j[addr] = v as 'OK' | 'NG'; onChange?.({ ...doc, judge: j }); };
   const setConclusion = (v: string) => onChange?.({ ...doc, conclusion: v === 'auto' ? undefined : (v as 'OK' | 'NG') });
   const optText = (v: 'OK' | 'NG' | null) => verdictText(v);
@@ -125,7 +130,7 @@ export default function CoaSheet({ doc, edit = false, onChange, screenScale = 1 
             <option value="auto">{`Auto: ${optText(autoMap[c.addr])}`}</option><option value="OK">{optText('OK')}</option><option value="NG">{optText('NG')}</option></select>
           <span className="print-only">{verdictText(verdictMap[c.addr])}</span></>)
         : verdictText(verdictMap[c.addr]);
-      case 'expiry': { const v = cellValue(doc, L, c.addr); return c.fmt === 'iso' ? v : fmtDmy(v); }
+      case 'expiry': { const v = cellValue(doc, L, c.addr); if (b.editable) return <DateField iso={v} fmt={c.fmt} edit={edit} onCommit={(nv) => setVal(c.addr, nv)} />; return c.fmt === 'iso' ? v : fmtDmy(v); }
       case 'sameas': return fmtDmy(cellValue(doc, L, c.addr));
       case 'date': case 'proddate': return <DateField iso={doc.values[c.addr] ?? ''} fmt={c.fmt} edit={edit} onCommit={(v) => setVal(c.addr, v)} />;
       case 'header': if (b.f === 'produced_date' || b.f === 'expiry_date') return <DateField iso={doc.values[c.addr] ?? ''} fmt="iso" edit={edit} onCommit={(v) => setVal(c.addr, v)} />;

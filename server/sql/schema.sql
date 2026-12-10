@@ -70,6 +70,16 @@ CREATE TABLE IF NOT EXISTS coas (            -- saved certificates
   KEY ix_coas_order (order_no), KEY ix_coas_time (created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS cap_results (     -- COA "CAP" (LAMI-FRM-QCS-092): typed results, one row per Production No.
+  production_no VARCHAR(60) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL PRIMARY KEY,
+  customer VARCHAR(255) NULL,
+  product VARCHAR(255) NULL,
+  doc JSON NOT NULL,                          -- {"values":{"E6":"2.65",...},"judge":{},"showSignatures":true}
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  KEY ix_cap_time (updated_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS import_log (
   id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
   kind VARCHAR(30) NOT NULL, filename VARCHAR(255) NULL, rows_in INT NOT NULL DEFAULT 0, rows_saved INT NOT NULL DEFAULT 0,

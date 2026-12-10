@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import CoaSheet from '../coa/CoaSheet';
 import { applyOrder, applyProduct, applyStrip, newDoc, type CoaDoc, type OrderBundle, type ProductBundle, type StripSpec } from '../coa/model';
-import { codesOf, LAYOUTS, TEMPLATE_INFO } from '../coa/templates';
-import { api, errMsg } from '../lib/api';
+import { capCustomer, capDocPayload, capFromRecord, capPristine, capProdAddr, capProduct, capSnapshot, type CapListItem, type CapRecord } from '../coa/cap';
+import { CAP_CODE, codesOf, isCapTemplate, LAYOUTS, TEMPLATE_INFO } from '../coa/templates';
+import { api, ApiError, errMsg, sendKeepalive } from '../lib/api';
 import { downloadCoaPdf } from '../lib/exportPdf';
 
 export interface Initial { id?: string; doc: CoaDoc; nonce: number }
@@ -29,11 +30,80 @@ export default function CreatePage({ initial }: { initial: Initial | null }) {
   const [optOrder, setOptOrder] = useState('');
   const holder = useRef<HTMLDivElement>(null);
 
+  // ---- CAP certificate: typed by hand, results saved automatically per Production No.
+  const [capKey, setCapKey] = useState<string | null>(null);                 // Production No. the sheet is linked to (= where edits are saved)
+  const [capInput, setCapInput] = useState('');
+  const [capList, setCapList] = useState<CapListItem[]>([]);
+  const [capExists, setCapExists] = useState(false);                          // a saved record exists for capKey
+  const [capTick, setCapTick] = useState(0);                                  // bumps after every save / delete to refresh the list
+  const [capStatus, setCapStatus] = useState<{ kind: 'idle' | 'saving' | 'saved' | 'error'; text: string }>({ kind: 'idle', text: '' });
+  const docRef = useRef(doc); docRef.current = doc;
+  const capKeyRef = useRef<string | null>(null); capKeyRef.current = capKey;
+  const capSynced = useRef('');                                               // snapshot of what the database holds (or of the untouched sheet of a new Production No.)
+  const capUnbound = useRef(false);                                           // something was typed before a Production No. was chosen
+  const capQueue = useRef<Promise<void>>(Promise.resolve());                  // saves run one after another, never out of order
+  const isCap = isCapTemplate(doc.template);
+
+  const resetCapLink = useCallback(() => {
+    capKeyRef.current = null; setCapKey(null); setCapInput(''); setCapExists(false); capSynced.current = ''; capUnbound.current = false; setCapStatus({ kind: 'idle', text: '' });
+  }, []);
+
+  /** Saves the sheet under `key` (skipped when the database already holds exactly this). Resolves when done; failures are shown in the status line. */
+  const saveCap = useCallback((key: string, d: CoaDoc): Promise<void> => {
+    const snap = capSnapshot(d); const payload = { production_no: key, customer: capCustomer(d), product: capProduct(d), doc: capDocPayload(d) };
+    const run = async () => {
+      if (snap === capSynced.current && capKeyRef.current === key) return;
+      if (capKeyRef.current === key) setCapStatus({ kind: 'saving', text: 'Saving…' });
+      try {
+        await api.put('/cap', payload);
+        if (capKeyRef.current === key) { capSynced.current = snap; setCapExists(true); setCapStatus({ kind: 'saved', text: `Saved ${new Date().toLocaleTimeString('en-GB')}` }); }
+        setCapTick((t) => t + 1);
+      } catch (e) { if (capKeyRef.current === key) setCapStatus({ kind: 'error', text: `Not saved: ${errMsg(e)}` }); }
+    };
+    capQueue.current = capQueue.current.then(run, run);
+    return capQueue.current;
+  }, []);
+  /** Saves whatever is pending for the current Production No. right now (before switching sheet, template or record). */
+  const flushCap = useCallback(async () => { const k = capKeyRef.current; if (k && isCapTemplate(docRef.current.template)) await saveCap(k, docRef.current); }, [saveCap]);
+
+  // auto-save 0.6 s after the last change
+  useEffect(() => {
+    if (!isCap || !capKey || capSnapshot(doc) === capSynced.current) return;
+    setCapStatus({ kind: 'idle', text: 'Changes not saved yet…' });
+    const t = setTimeout(() => { void saveCap(capKey, doc); }, 600);
+    return () => clearTimeout(t);
+  }, [doc, capKey, isCap, saveCap]);
+
+  // keep the last typed values when the tab or window is closed
+  useEffect(() => {
+    const send = () => {
+      const k = capKeyRef.current; const d = docRef.current;
+      if (!k || !isCapTemplate(d.template) || capSnapshot(d) === capSynced.current) return;
+      sendKeepalive('/cap', { production_no: k, customer: capCustomer(d), product: capProduct(d), doc: capDocPayload(d) });
+    };
+    const onHide = () => { if (document.visibilityState === 'hidden') send(); };
+    window.addEventListener('pagehide', send); document.addEventListener('visibilitychange', onHide);
+    return () => { window.removeEventListener('pagehide', send); document.removeEventListener('visibilitychange', onHide); };
+  }, []);
+
+  // saved production numbers: newest first, filtered by what is typed
+  useEffect(() => {
+    if (!isCap) return;
+    const t = setTimeout(() => api.get<{ data: CapListItem[] }>(`/cap?q=${encodeURIComponent(capInput.trim())}&limit=8`).then((r) => setCapList(r.data)).catch(() => setCapList([])), 250);
+    return () => clearTimeout(t);
+  }, [isCap, capInput, capTick]);
+
   // open a saved COA
   useEffect(() => {
     if (!initial) return;
+    void flushCap();                                                       // pending CAP edits of the sheet that is being replaced
     setDoc(initial.doc); setSavedId(initial.id); setGroup(TEMPLATE_INFO[initial.doc.template]?.group ?? 'aseptic'); setOrderNo(initial.doc.meta.order_no ?? ''); setBundle(null);
-  }, [initial]);
+    if (isCapTemplate(initial.doc.template)) {
+      const no = (initial.doc.values[capProdAddr()] ?? '').trim();
+      capSynced.current = capSnapshot(initial.doc); capUnbound.current = false;            // linked, but nothing is written until the user changes something
+      capKeyRef.current = no || null; setCapKey(no || null); setCapInput(no); setCapExists(false); setCapStatus({ kind: 'idle', text: '' });
+    } else resetCapLink();
+  }, [initial, flushCap, resetCapLink]);
 
   useEffect(() => { api.get<{ data: StripSpec[] }>('/master/strip-specs').then((r) => setStrips(r.data)).catch(() => undefined); }, []);
 
@@ -64,11 +134,14 @@ export default function CreatePage({ initial }: { initial: Initial | null }) {
   };
 
   function changeTemplate(code: string, g: Group = group, base: CoaDoc = doc, b: OrderBundle | null = bundle) {
+    const toCap = isCapTemplate(code); const fromCap = isCapTemplate(base.template);
+    if (toCap || fromCap) void flushCap();                                 // save the CAP sheet that is being left (Clear / template change)
     let next = newDoc(code, base);
-    if (g === 'aseptic' && b) next = applyOrder(next, b);
-    if (g === 'aseptic' && fmode === 'product' && prod) next = applyProduct(next, prod);   // the chosen product code decides the specification
+    if (!toCap && g === 'aseptic' && b) next = applyOrder(next, b);
+    if (!toCap && g === 'aseptic' && fmode === 'product' && prod) next = applyProduct(next, prod);   // the chosen product code decides the specification
     if (g === 'strip') next = applyStrip(next, strips.find((s) => s.material_code === (base.meta.strip_material ?? strips[0]?.material_code)) ?? strips[0]);
     setDoc(next); setSavedId(undefined);
+    if (toCap || fromCap) resetCapLink();
   }
 
   const loadOrder = useCallback(async (no: string) => {
@@ -102,6 +175,63 @@ export default function CreatePage({ initial }: { initial: Initial | null }) {
     } catch (e) { setError(errMsg(e)); } finally { setBusy(null); }
   }
 
+  /** Opens the saved results of a Production No., or starts a new record for it. What was typed before choosing a number is kept for a new number. */
+  async function openCap(raw: string) {
+    const no = raw.trim(); if (!no) return;
+    if (no.length > 60) { setError('Production No. can have at most 60 characters.'); return; }
+    setBusy('load'); setError(null); setNotice(null);
+    try {
+      const wasLinked = capKeyRef.current !== null;
+      await flushCap();                                                    // never lose what was typed for the previous Production No.
+      let rec: CapRecord | null = null;
+      try { rec = (await api.get<{ data: CapRecord }>(`/cap/item?no=${encodeURIComponent(no)}`)).data; }
+      catch (e) { if (!(e instanceof ApiError && e.status === 404)) throw e; }
+      if (rec) {
+        if (!wasLinked && capUnbound.current && !window.confirm(`Replace what you typed with the saved results of production no. ${rec.production_no}?`)) return;
+        const next = capFromRecord(rec);
+        capSynced.current = capSnapshot(next); capUnbound.current = false;
+        capKeyRef.current = rec.production_no; setDoc(next); setSavedId(undefined); setCapKey(rec.production_no); setCapInput(rec.production_no); setCapExists(true);
+        setCapStatus({ kind: 'saved', text: `Loaded · last saved ${new Date(rec.updated_at).toLocaleString('en-GB')}` });
+        setNotice(`Saved test results of production no. ${rec.production_no} loaded.`);
+      } else {
+        const cur = docRef.current;
+        // typed-before-choosing-a-number: keep it. Coming from another record: start completely clean (nothing of its results or customer is copied).
+        const base = wasLinked ? newDoc(CAP_CODE) : isCapTemplate(cur.template) ? cur : newDoc(CAP_CODE, cur);
+        const next: CoaDoc = { ...base, template: CAP_CODE, values: { ...base.values, [capProdAddr()]: no } };
+        capSynced.current = capSnapshot(capPristine(no)); capUnbound.current = false;
+        capKeyRef.current = no; setDoc(next); setSavedId(undefined); setCapKey(no); setCapInput(no); setCapExists(false);
+        setCapStatus({ kind: 'idle', text: 'New production no. — saved automatically as you type.' });
+        setNotice(`Production no. ${no} has no saved results yet — type them on the sheet, they are saved automatically.`);
+      }
+    } catch (e) { setError(errMsg(e)); } finally { setBusy(null); }
+  }
+
+  async function deleteCap() {
+    const k = capKeyRef.current; if (!k) return;
+    if (!window.confirm(`Delete the saved test results of production no. ${k}? The sheet on screen is cleared too.`)) return;
+    setBusy('save'); setError(null); setNotice(null);
+    try {
+      await capQueue.current;                                              // let a running save finish first, so it cannot bring the record back
+      await api.del(`/cap?no=${encodeURIComponent(k)}`);
+      resetCapLink(); setDoc(newDoc(CAP_CODE)); setSavedId(undefined); setCapTick((t) => t + 1); setNotice(`Saved results of production no. ${k} deleted.`);
+    } catch (e) { setError(errMsg(e)); } finally { setBusy(null); }
+  }
+
+  /** Edits on the CAP sheet. Typing a Production No. on the sheet behaves like typing it in the panel. */
+  function onSheetChange(next: CoaDoc) {
+    if (isCapTemplate(next.template)) {
+      const a = capProdAddr(); const before = (docRef.current.values[a] ?? '').trim(); const now = (next.values[a] ?? '').trim();
+      if (now !== before) {
+        if (now) { void openCap(now); return; }
+        void flushCap(); capKeyRef.current = null; setCapKey(null); setCapInput(''); setCapExists(false); capSynced.current = ''; setCapStatus({ kind: 'idle', text: '' });   // number cleared: unlink
+      } else {
+        if (!capKeyRef.current) capUnbound.current = true;
+        if ((next.values[a] ?? '') !== now) next = { ...next, values: { ...next.values, [a]: now } };   // keep the number free of stray spaces
+      }
+    }
+    setDoc(next);
+  }
+
   async function save() {
     setBusy('save'); setError(null); setNotice(null);
     try {
@@ -121,6 +251,7 @@ export default function CreatePage({ initial }: { initial: Initial | null }) {
   }
 
   const L = LAYOUTS[doc.template];
+  const showAseptic = group === 'aseptic' && !isCap;                       // order / product-code loaders do not apply to the CAP certificate
   const suggested = fmode === 'product' ? prod?.template_aseptic : bundle?.resolved.template_aseptic;
   const found = bundle?.measures ?? {};
 
@@ -132,14 +263,14 @@ export default function CreatePage({ initial }: { initial: Initial | null }) {
             <button key={g} role="tab" aria-selected={group === g} className={group === g ? 'on' : ''} onClick={() => pickGroup(g)}>{l}</button>))}
         </div>
 
-        {group === 'aseptic' && (
+        {showAseptic && (
           <div className="seg" role="tablist" aria-label="Start from">
             <button role="tab" aria-selected={fmode === 'order'} className={fmode === 'order' ? 'on' : ''} onClick={() => setFmode('order')}>Order number</button>
             <button role="tab" aria-selected={fmode === 'product'} className={fmode === 'product' ? 'on' : ''} onClick={() => setFmode('product')}>Product code</button>
           </div>
         )}
 
-        {group === 'aseptic' && fmode === 'product' && (
+        {showAseptic && fmode === 'product' && (
           <section className="box">
             <label className="lbl" htmlFor="pcode">Product code</label>
             <div className="row">
@@ -154,7 +285,7 @@ export default function CreatePage({ initial }: { initial: Initial | null }) {
           </section>
         )}
 
-        {group === 'aseptic' && fmode === 'product' && prod && (
+        {showAseptic && fmode === 'product' && prod && (
           <section className="box info">
             <dl>
               <dt>Product code</dt><dd className="mono">{prod.product_code}</dd>
@@ -172,7 +303,7 @@ export default function CreatePage({ initial }: { initial: Initial | null }) {
           </section>
         )}
 
-        {group === 'aseptic' && fmode === 'order' && (
+        {showAseptic && fmode === 'order' && (
           <section className="box">
             <label className="lbl" htmlFor="order">Production order number</label>
             <div className="row">
@@ -185,7 +316,7 @@ export default function CreatePage({ initial }: { initial: Initial | null }) {
           </section>
         )}
 
-        {group === 'aseptic' && fmode === 'order' && bundle && (
+        {showAseptic && fmode === 'order' && bundle && (
           <section className="box info">
             <dl>
               <dt>Customer</dt><dd>{bundle.order.customer}</dd>
@@ -203,13 +334,31 @@ export default function CreatePage({ initial }: { initial: Initial | null }) {
           </section>
         )}
 
+        {isCap && (
+          <section className="box">
+            <label className="lbl" htmlFor="capno">Production No.</label>
+            <div className="row">
+              <input id="capno" className="inp" placeholder="e.g. 2868421" value={capInput} autoComplete="off" spellCheck={false} maxLength={60}
+                onChange={(e) => setCapInput(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && capInput.trim() && openCap(capInput)} />
+              <button className="btn primary" disabled={!capInput.trim() || busy === 'load'} onClick={() => openCap(capInput)}>{busy === 'load' ? 'Opening…' : 'Open / start'}</button>
+            </div>
+            {capList.length > 0 && <ul className="suggest">{capList.map((s) => <li key={s.production_no}><button onClick={() => openCap(s.production_no)}><b>{s.production_no}</b> <span>{[s.customer, s.product].filter(Boolean).join(' · ')}</span></button></li>)}</ul>}
+            {capKey
+              ? <div className={`alert ${capStatus.kind === 'error' ? 'err' : capStatus.kind === 'saved' ? 'ok' : 'info'}`} role="status">Production no. <b>{capKey}</b> — {capStatus.text || 'ready'}
+                  {capStatus.kind === 'error' && <> <button className="btn sm" onClick={() => void flushCap()}>Try again</button></>}</div>
+              : <div className="alert warn">Not saved yet. Choose or type a Production No. (here, or on the sheet) — what you type now is kept and saved with it.</div>}
+            {capKey && capExists && <button className="btn sm danger" onClick={deleteCap} disabled={busy !== null}>Delete saved results</button>}
+            <p className="hint">Everything on this sheet is typed by hand. Test results are saved automatically under the Production No.; pick the number again later and they come back.</p>
+          </section>
+        )}
+
         {group === 'strip' && (
           <section className="box">
             <label className="lbl" htmlFor="mat">LS strip material code</label>
             <select id="mat" className="inp" value={doc.meta.strip_material ?? strips[0]?.material_code ?? ''} onChange={(e) => { const s = strips.find((x) => x.material_code === e.target.value); setDoc(applyStrip(doc, s)); }}>
               {strips.map((s) => <option key={s.material_code} value={s.material_code}>{s.material_code} — {s.name}</option>)}
             </select>
-            <p className="hint">Specifications come from the Strip spec table. Enter the production number and production date on the sheet; the expiry date is calculated (+18 months − 1 day).</p>
+            <p className="hint">Specifications come from the Strip spec table. Enter the production number and production date on the sheet; the expiry date follows the production date (+1 year − 1 day, e.g. 15 Dec 2026 → 14 Dec 2027) and can be changed by hand.</p>
           </section>
         )}
 
@@ -233,7 +382,7 @@ export default function CreatePage({ initial }: { initial: Initial | null }) {
       </aside>
 
       <section className="stage" ref={holder}>
-        <div className="paper print-area"><CoaSheet doc={doc} edit onChange={setDoc} screenScale={scale} /></div>
+        <div className="paper print-area"><CoaSheet doc={doc} edit onChange={onSheetChange} screenScale={scale} /></div>
         <p className="stage-note no-print">{L.sheet} · A4 portrait · {Math.round(scale * 100)}%</p>
       </section>
     </div>

@@ -16,7 +16,7 @@ export function coaFileName(doc: CoaDoc): string {
   const header = (f: string) => { const c = L?.cells.find((x) => x.bind?.t === 'header' && (x.bind as { f: string }).f === f); return c ? doc.values[c.addr] ?? '' : ''; };
   const prodCell = L?.cells.find((x) => x.bind?.t === 'prodno');
   const prodNo = header('order_no') || (prodCell ? doc.values[prodCell.addr] : '') || doc.meta.order_no || '';
-  const parts = [prodNo, header('customer'), header('customer_order_no'), header('format')].map((p) => clean(String(p ?? ''))).filter(Boolean);
+  const parts = [prodNo, header('customer'), header('customer_order_no'), header('format') || header('cap_product')].map((p) => clean(String(p ?? ''))).filter(Boolean);
   const name = parts.length ? parts.join('_') : `COA_${doc.template}`;
   return name.replace(/[. ]+$/, '').slice(0, 180);
 }
@@ -48,7 +48,7 @@ export async function downloadCoaPdf(doc: CoaDoc): Promise<string> {
     page.drawImage(img, { x: (A4.w - w * k) / 2, y: A4.h - MARGIN - h * k, width: w * k, height: h * k });
     const bytes = await pdf.save();
 
-    const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+    const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/pdf' }));
     const a = document.createElement('a'); a.href = url; a.download = `${name}.pdf`;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10000);

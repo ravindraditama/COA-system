@@ -53,15 +53,17 @@ const pickVal = (doc: CoaDoc | undefined, type: string): string | undefined => {
 /** Fresh sheet with the template's static defaults (tester, approver, today, "OK" appearance rows). `keep` carries over names/date when switching template. */
 export function newDoc(template: string, keep?: CoaDoc): CoaDoc {
   const L = LAYOUTS[template]; const values: Record<string, string> = {};
+  const cap = L.kind === 'cap';        // CAP: its own defaults from the Excel (tester "Rara", approver "Dheo", product name); nothing carried over except header fields
   for (const c of L.cells) {
     const b = c.bind; if (!b) continue;
+    if (cap && b.t === 'header' && c.default) values[c.addr] = c.default;
     if (b.t === 'actual') { const d = standardDefault(b.label) ?? (c.default && KEEP_DEFAULTS.has(c.default.replace(/\s+/g, '')) ? c.default.replace(/\s+/g, '') : undefined); if (d !== undefined) values[c.addr] = d; }
-    if (b.t === 'tester') values[c.addr] = pickVal(keep, 'tester') || DEFAULT_TESTER;
-    if (b.t === 'approver') values[c.addr] = pickVal(keep, 'approver') || DEFAULT_APPROVER;
+    if (b.t === 'tester') values[c.addr] = cap ? c.default ?? '' : pickVal(keep, 'tester') || DEFAULT_TESTER;
+    if (b.t === 'approver') values[c.addr] = cap ? c.default ?? '' : pickVal(keep, 'approver') || DEFAULT_APPROVER;
     if (b.t === 'date') values[c.addr] = pickVal(keep, 'date') || todayIso();
     if (b.t === 'specinput' && c.default) values[c.addr] = c.default;
-    if (b.t === 'prodno') values[c.addr] = pickVal(keep, 'prodno') ?? '';
-    if (b.t === 'proddate') values[c.addr] = pickVal(keep, 'proddate') ?? '';
+    if (b.t === 'prodno') values[c.addr] = cap ? '' : pickVal(keep, 'prodno') ?? '';
+    if (b.t === 'proddate') values[c.addr] = cap ? '' : pickVal(keep, 'proddate') ?? '';
   }
   // carry hand-typed header fields (customer, PO, dates, remark …) over when the template is switched
   if (keep) {
@@ -120,7 +122,7 @@ export function cellValue(doc: CoaDoc, L: Layout, addr: string): string {
   if (!cell?.bind) return doc.values[addr] ?? '';
   const b = cell.bind;
   if (b.t === 'sameas') return cellValue(doc, L, b.ref);
-  if (b.t === 'expiry') return expiryFrom(cellValue(doc, L, b.from), b.months);
+  if (b.t === 'expiry') { const own = b.editable ? doc.values[addr] : undefined; return isIso(own) ? own : expiryFrom(cellValue(doc, L, b.from), b.months); }   // editable: a date typed by hand wins over the calculated one
   return doc.values[addr] ?? '';
 }
 
